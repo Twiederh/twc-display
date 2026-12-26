@@ -4,11 +4,13 @@ Firmware für ein rundes Display mit ESP8266, das bis zu zwei Tesla Wall Connect
 
 ![Seiten](vorschau/seiten-de.png)
 
-**Stand:** baut, wurde aber noch nie auf das Gerät gespielt.
+**Stand:** läuft seit dem 26.12.2026 auf dem Gerät, das Laden eines Fahrzeugs ist noch ungeprüft.
 
 - Seiten je Wallbox: Status mit Uhrzeit, Ladeleistung, letzte Ladung, Temperaturen; dazu einmal das Stromnetz. Beginnt eine Ladung, springt die Anzeige dorthin.
 - Einstellungen auf der Webseite des Geräts: Adressen und Namen der Wallboxen, Akku, Höchstleistung, Sekunden je Seite, Drehung, Sprache.
 - Beim ersten Start übernimmt sie WLAN und Wallbox-Adresse der Originalfirmware. Für die zweite Wallbox trägt sie die nächste Adresse ein.
+
+Zustand als JSON (nur lesen): `http://<Gerät>/zustand`
 
 ## Hardware
 

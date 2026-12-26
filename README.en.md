@@ -4,11 +4,13 @@ Firmware for a round ESP8266 display that shows up to two Tesla Wall Connectors 
 
 ![Pages](vorschau/seiten-en.png)
 
-**Status:** builds, but has never been flashed to the device.
+**Status:** running on the device since 26 December 2026; charging a vehicle is still untested.
 
 - Pages per Wall Connector: status with clock, charging power, last charge, temperatures; plus one page for the grid. When charging starts, the display jumps to it.
 - Settings on the device's web page: addresses and names of the Wall Connectors, battery, maximum power, seconds per page, rotation, language.
 - On first start it takes over Wi-Fi and the Wall Connector address from the original firmware. For the second one it enters the next address.
+
+State as JSON (read-only): `http://<device>/zustand`
 
 ## Hardware
 

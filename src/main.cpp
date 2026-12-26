@@ -151,12 +151,12 @@ bool abrufen(Wallbox &b) {
   WiFiClient c;
   HTTPClient h;
   h.setTimeout(3000);
-  h.useHTTP10(true);
   if (!h.begin(c, "http://" + b.adresse + "/api/1/vitals")) return false;
   bool ok = false;
   if (h.GET() == 200) {
     JsonDocument d;
-    if (!deserializeJson(d, h.getStream()) && d["evse_state"].is<int>()) {
+    // getString() statt getStream(): die Wallbox antwortet immer in Stücken (chunked)
+    if (!deserializeJson(d, h.getString()) && d["evse_state"].is<int>()) {
       Werte n;
       n.erreichbar = true;
       n.fahrzeug = d["vehicle_connected"];
@@ -255,6 +255,34 @@ void speichern() {
   web.send(303);
 }
 
+void zustand() {
+  JsonDocument d;
+  d["laufzeit_s"] = millis() / 1000;
+  d["neustart"] = ESP.getResetReason();
+  d["speicher_frei"] = ESP.getFreeHeap();
+  d["bild_ok"] = bild.created();
+  d["wlan_dbm"] = WiFi.RSSI();
+  d["uhr"] = zusatz.uhr;
+  d["zeigt"] = String(gezeigt + 1) + "/" + NAMEN[aktuell][0];
+  for (int i = 0; i < BOXEN; i++) {
+    JsonObject o = d["boxen"].add<JsonObject>();
+    const Werte &w = box[i].werte;
+    o["name"] = box[i].name;
+    o["erreichbar"] = w.erreichbar;
+    if (!w.erreichbar) continue;
+    o["alter_s"] = (millis() - box[i].erfolg) / 1000;
+    o["zustand"] = w.zustand;
+    o["laedt"] = w.laedt();
+    o["kw"] = w.kw();
+    o["kwh"] = w.wh / 1000;
+    o["stecker_c"] = w.griff;
+    o["netz_v"] = w.netzV;
+  }
+  String s;
+  serializeJson(d, s);
+  web.send(200, "application/json", s);
+}
+
 // ---------- Start ----------
 
 void setup() {
@@ -281,6 +309,7 @@ void setup() {
   configTime("CET-1CEST,M3.5.0,M10.5.0/3", "pool.ntp.org");
   web.on("/", HTTP_GET, startseite);
   web.on("/speichern", HTTP_POST, speichern);
+  web.on("/zustand", HTTP_GET, zustand);
   web.begin();
 #ifdef OTA_KENNWORT
   ArduinoOTA.setHostname(NETZNAME);
