@@ -55,3 +55,7 @@ The first line makes the backup, the second restores it. The backup probably con
 - Tesla does not document the Wall Connector's interface, it may change.
 - Private project, not affiliated with Tesla or the maker of TWC9000. Flash at your own risk.
 - Uses [TFT_eSPI](https://github.com/Bodmer/TFT_eSPI), [U8g2_for_TFT_eSPI](https://github.com/Bodmer/U8g2_for_TFT_eSPI), [WiFiManager](https://github.com/tzapu/WiFiManager), [ArduinoJson](https://github.com/bblanchon/ArduinoJson) and the [Arduino core for ESP8266](https://github.com/esp8266/Arduino); licences in [LIZENZEN-DRITTER.txt](LIZENZEN-DRITTER.txt).
+
+## Licence
+
+[MIT](LICENSE). The libraries are covered by their own licences.

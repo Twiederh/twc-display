@@ -55,3 +55,7 @@ Die erste Zeile sichert, die zweite spielt zurück. Die Sicherung enthält vermu
 - Die Schnittstelle der Wallbox ist von Tesla nicht dokumentiert und kann sich ändern.
 - Privates Projekt ohne Verbindung zu Tesla oder dem Hersteller von TWC9000. Aufspielen auf eigene Gefahr.
 - Benutzt [TFT_eSPI](https://github.com/Bodmer/TFT_eSPI), [U8g2_for_TFT_eSPI](https://github.com/Bodmer/U8g2_for_TFT_eSPI), [WiFiManager](https://github.com/tzapu/WiFiManager), [ArduinoJson](https://github.com/bblanchon/ArduinoJson) und den [Arduino-Kern für ESP8266](https://github.com/esp8266/Arduino); Lizenzen in [LIZENZEN-DRITTER.txt](LIZENZEN-DRITTER.txt).
+
+## Lizenz
+
+[MIT](LICENSE). Für die Bibliotheken gelten deren eigene Lizenzen.
