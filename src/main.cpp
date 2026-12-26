@@ -1,0 +1,331 @@
+// Anzeige für den Tesla Wall Connector Gen 3 / display for the Tesla Wall Connector Gen 3
+#include <Arduino.h>
+#include <ArduinoJson.h>
+#include <ArduinoOTA.h>
+#include <ESP8266HTTPClient.h>
+#include <ESP8266WebServer.h>
+#include <LittleFS.h>
+#include <WiFiManager.h>
+#include <time.h>
+#include "anzeige.h"
+#if __has_include("lokal.h")
+#include "lokal.h"  // #define OTA_KENNWORT "…", nicht eingecheckt
+#endif
+
+static const int STREIFEN = 40;  // ganze Seite passt nicht in den Speicher
+static const char *DATEI = "/twc.json";
+static const char *NETZNAME = "TWC-Display";
+
+TFT_eSPI tft;
+TFT_eSprite bild(&tft);
+U8g2_for_TFT_eSPI schrift;
+Anzeige anzeige(bild, schrift);
+ESP8266WebServer web(80);
+
+struct Wallbox {
+  String adresse, name;
+  Werte werte;
+  uint32_t letzteSekunden = 0;
+  uint32_t abruf = 0, erfolg = 0;
+};
+static const int BOXEN = 2;
+Wallbox box[BOXEN];
+Zusatz zusatz;
+int gezeigt = 0;  // welche Wallbox
+int sekunden[SEITEN] = {5, 10, 5, 5, 5};
+int drehung = 0;
+Seite aktuell = ZUSTAND;
+uint32_t seitSeite = 0;
+bool neuZeichnen = true;
+
+static const char *NAMEN[SEITEN][2] = {
+    {"Status", "Status"}, {"Ladeleistung", "Charging power"}, {"Letzte Ladung", "Last charge"},
+    {"Temperaturen", "Temperatures"}, {"Stromnetz", "Grid"}};
+
+const char *t(const char *de, const char *en) { return zusatz.englisch ? en : de; }
+
+// ---------- Einstellungen ----------
+
+String alteEinstellung(const char *name) {  // Datei der Originalfirmware TWC9000
+  File f = LittleFS.open(String("/nvs/data/") + name, "r");
+  if (!f) return "";
+  String s = f.readString();
+  f.close();
+  s.trim();
+  return s;
+}
+
+void lesen() {
+  File f = LittleFS.open(DATEI, "r");
+  JsonDocument d;
+  if (f && !deserializeJson(d, f)) {
+    for (int i = 0; i < BOXEN; i++) {
+      box[i].adresse = d["boxen"][i]["adresse"] | "";
+      box[i].name = d["boxen"][i]["name"] | "";
+      box[i].letzteSekunden = d["boxen"][i]["letzte"] | 0;
+    }
+    zusatz.englisch = d["englisch"] | false;
+    zusatz.akku = d["akku"] | 78;
+    zusatz.maxKw = d["maxkw"] | 11.0f;
+    drehung = d["drehung"] | 0;
+    for (int i = 0; i < SEITEN; i++) sekunden[i] = d["sekunden"][i] | sekunden[i];
+  } else {
+    IPAddress ip;
+    String alt = alteEinstellung("ipAddress");
+    if (ip.fromString(alt)) {
+      box[0].adresse = alt;
+      // die zweite Wallbox hat hier die nächste Adresse, änderbar auf der Webseite
+      if (ip[3] < 254) { ip[3] = ip[3] + 1; box[1].adresse = ip.toString(); }
+    }
+  }
+  if (f) f.close();
+  for (int i = 0; i < BOXEN; i++) if (!box[i].name.length()) box[i].name = "Wallbox " + String(i + 1);
+}
+
+bool schreiben() {
+  JsonDocument d;
+  for (int i = 0; i < BOXEN; i++) {
+    d["boxen"][i]["adresse"] = box[i].adresse;
+    d["boxen"][i]["name"] = box[i].name;
+    d["boxen"][i]["letzte"] = box[i].letzteSekunden;
+  }
+  d["englisch"] = zusatz.englisch;
+  d["akku"] = zusatz.akku;
+  d["maxkw"] = zusatz.maxKw;
+  d["drehung"] = drehung;
+  for (int i = 0; i < SEITEN; i++) d["sekunden"][i] = sekunden[i];
+  File f = LittleFS.open("/twc.neu", "w");
+  if (!f) return false;
+  bool ok = serializeJson(d, f) > 0;
+  f.close();
+  return ok && LittleFS.rename("/twc.neu", DATEI);
+}
+
+// ---------- Display ----------
+
+template <typename F> void zeichnen(F was) {
+  for (int y = 0; y < 240; y += STREIFEN) {
+    bild.fillSprite(TFT_BLACK);
+    was(y);
+    bild.pushSprite(0, y);
+    yield();
+  }
+}
+
+void hinweis(const char *titel, const char *a, const char *b, const char *c) {
+  zeichnen([&](int y) { anzeige.hinweis(titel, a, b, c, y); });
+}
+
+bool sichtbar(int b, Seite n) {
+  if (!box[b].adresse.length()) return false;
+  const Werte &w = box[b].werte;
+  if (n == ZUSTAND) return !w.erreichbar || sekunden[n] > 0;
+  if (sekunden[n] <= 0 || !w.erreichbar) return false;
+  if (n == LADEN) return w.laedt();
+  if (n == LETZTE) return !w.laedt() && w.wh > 0;
+  // beide hängen am selben Netz, eine Seite genügt
+  if (n == NETZ) return b == 0 || !box[0].adresse.length() || !box[0].werte.erreichbar;
+  return true;
+}
+
+void zeige(int b, Seite n) {
+  gezeigt = b;
+  aktuell = n;
+  seitSeite = millis();
+  neuZeichnen = true;
+}
+
+// erst alle Seiten der einen Wallbox, dann die der anderen
+void weiter() {
+  int jetzt = gezeigt * SEITEN + aktuell;
+  for (int i = 1; i <= BOXEN * SEITEN; i++) {
+    int k = (jetzt + i) % (BOXEN * SEITEN);
+    if (sichtbar(k / SEITEN, (Seite)(k % SEITEN))) return zeige(k / SEITEN, (Seite)(k % SEITEN));
+  }
+  zeige(box[gezeigt].adresse.length() ? gezeigt : 1 - gezeigt, ZUSTAND);
+}
+
+// ---------- Wallbox ----------
+
+bool abrufen(Wallbox &b) {
+  WiFiClient c;
+  HTTPClient h;
+  h.setTimeout(3000);
+  h.useHTTP10(true);
+  if (!h.begin(c, "http://" + b.adresse + "/api/1/vitals")) return false;
+  bool ok = false;
+  if (h.GET() == 200) {
+    JsonDocument d;
+    if (!deserializeJson(d, h.getStream()) && d["evse_state"].is<int>()) {
+      Werte n;
+      n.erreichbar = true;
+      n.fahrzeug = d["vehicle_connected"];
+      n.schuetz = d["contactor_closed"];
+      n.zustand = d["evse_state"];
+      n.meldungen = d["current_alerts"].size();
+      n.a[0] = d["currentA_a"]; n.a[1] = d["currentB_a"]; n.a[2] = d["currentC_a"];
+      n.v[0] = d["voltageA_v"]; n.v[1] = d["voltageB_v"]; n.v[2] = d["voltageC_v"];
+      n.netzV = d["grid_v"];
+      n.netzHz = d["grid_hz"];
+      n.griff = d["handle_temp_c"];
+      n.platine = d["pcba_temp_c"];
+      n.prozessor = d["mcu_temp_c"];
+      n.wh = d["session_energy_wh"];
+      n.sekunden = d["session_s"];
+      n.laufzeit = d["uptime_s"];
+      // Nach dem Abstecken meldet die Wallbox session_s = 0, die Energie bleibt stehen
+      if (b.werte.erreichbar && b.werte.fahrzeug && !n.fahrzeug && b.werte.sekunden) {
+        b.letzteSekunden = b.werte.sekunden;
+        schreiben();
+      }
+      b.werte = n;
+      ok = true;
+    }
+  }
+  h.end();
+  return ok;
+}
+
+// ---------- Webseite ----------
+
+String sicher(String s) {
+  s.replace("&", "&amp;"); s.replace("<", "&lt;"); s.replace("\"", "&quot;");
+  return s;
+}
+
+String feld(const char *name, const String &titel, const String &wert, const char *art) {
+  return "<label>" + titel + "<input name=" + name + " " + art + " value=\"" + sicher(wert) + "\"></label>";
+}
+
+void startseite() {
+  String h = F("<!DOCTYPE html><html><head><meta charset=utf-8><meta name=viewport content='width=device-width'>"
+               "<title>Wall Connector</title><style>body{font:16px system-ui;max-width:26em;margin:2em auto;padding:0 1em;"
+               "color-scheme:light dark}label{display:block;margin:.8em 0}input,select{display:block;width:100%;"
+               "box-sizing:border-box;font:inherit;padding:.4em}button{font:inherit;padding:.5em 1em}</style></head><body>"
+               "<h1>Wall Connector</h1><form method=post action=/speichern>");
+  for (int i = 0; i < BOXEN; i++) {
+    String nr = " " + String(i + 1);
+    h += feld(("a" + String(i)).c_str(), t("Adresse der Wallbox", "Wall Connector address") + nr, box[i].adresse, i ? "" : "required");
+    h += feld(("n" + String(i)).c_str(), t("Name der Wallbox", "Wall Connector name") + nr, box[i].name, "maxlength=14");
+  }
+  h += feld("akku", t("Akku in kWh (0 = keine Prozentangabe)", "Battery in kWh (0 = no percentage)"), String(zusatz.akku), "type=number min=0 max=250");
+  h += feld("maxkw", t("Höchste Ladeleistung in kW", "Maximum charging power in kW"), String(zusatz.maxKw, 1), "type=number step=0.1 min=1 max=22");
+  h += t("<h2>Seiten</h2><p>Sekunden je Seite, 0 = nicht zeigen</p>", "<h2>Pages</h2><p>Seconds per page, 0 = hidden</p>");
+  for (int i = 0; i < SEITEN; i++)
+    h += feld(("s" + String(i)).c_str(), t(NAMEN[i][0], NAMEN[i][1]), String(sekunden[i]), "type=number min=0 max=99");
+  h += String("<label>") + t("Drehung", "Rotation") + "<select name=drehung>";
+  for (int i = 0; i < 4; i++) h += "<option value=" + String(i) + (i == drehung ? " selected>" : ">") + String(i * 90) + "°</option>";
+  h += String("</select></label><label>Sprache / Language<select name=sprache><option value=de>Deutsch</option><option value=en") +
+       (zusatz.englisch ? " selected" : "") + ">English</option></select></label><button>" + t("Speichern", "Save") + "</button></form></body></html>";
+  web.send(200, "text/html; charset=utf-8", h);
+}
+
+void speichern() {
+  String adr[BOXEN];
+  for (int i = 0; i < BOXEN; i++) {
+    adr[i] = web.arg("a" + String(i));
+    adr[i].trim();
+    bool gut = adr[i].length() < 64 && (i > 0 || adr[i].length());  // die zweite darf fehlen
+    for (char c : adr[i]) if (!isalnum(c) && c != '.' && c != '-') gut = false;
+    if (!gut) {
+      web.send(400, "text/plain; charset=utf-8", t("Adresse der Wallbox ist ungültig.", "The Wall Connector address is invalid."));
+      return;
+    }
+  }
+  for (int i = 0; i < BOXEN; i++) {
+    if (adr[i] != box[i].adresse) { box[i].werte = Werte(); box[i].letzteSekunden = 0; box[i].erfolg = millis(); }
+    box[i].adresse = adr[i];
+    box[i].abruf = 0;
+    box[i].name = web.arg("n" + String(i));
+    box[i].name.trim();
+    if (!box[i].name.length()) box[i].name = "Wallbox " + String(i + 1);
+  }
+  zusatz.akku = constrain(web.arg("akku").toInt(), 0, 250);
+  zusatz.maxKw = constrain(web.arg("maxkw").toFloat(), 1.0f, 22.0f);
+  for (int i = 0; i < SEITEN; i++) sekunden[i] = constrain(web.arg("s" + String(i)).toInt(), 0, 99);
+  drehung = constrain(web.arg("drehung").toInt(), 0, 3);
+  zusatz.englisch = web.arg("sprache") == "en";
+  tft.setRotation(drehung);
+  zeige(0, ZUSTAND);
+  if (!schreiben()) {
+    web.send(500, "text/plain; charset=utf-8", t("Speichern ist fehlgeschlagen.", "Saving failed."));
+    return;
+  }
+  web.sendHeader("Location", "/");
+  web.send(303);
+}
+
+// ---------- Start ----------
+
+void setup() {
+  Serial.begin(115200);
+  LittleFS.begin();
+  lesen();
+  tft.init();
+  tft.setRotation(drehung);
+  tft.fillScreen(TFT_BLACK);
+  bild.setColorDepth(16);
+  if (!bild.createSprite(240, STREIFEN)) Serial.println("Kein Speicher für das Bild");
+  schrift.begin(bild);
+  hinweis("Wall Connector", "", t("Verbinde mit WLAN", "Connecting to Wi-Fi"), "");
+
+  // WLAN-Zugang liegt im Speicher des ESP8266 und gilt nach dem Wechsel der Firmware weiter
+  WiFi.hostname(NETZNAME);
+  WiFiManager m;
+  m.setConfigPortalTimeout(300);
+  m.setAPCallback([](WiFiManager *) {
+    hinweis(t("WLAN einrichten", "Set up Wi-Fi"), t("Dieses Netz wählen:", "Join this network:"), NETZNAME, "192.168.4.1");
+  });
+  if (!m.autoConnect(NETZNAME)) ESP.restart();  // Router noch nicht da: neu versuchen
+
+  configTime("CET-1CEST,M3.5.0,M10.5.0/3", "pool.ntp.org");
+  web.on("/", HTTP_GET, startseite);
+  web.on("/speichern", HTTP_POST, speichern);
+  web.begin();
+#ifdef OTA_KENNWORT
+  ArduinoOTA.setHostname(NETZNAME);
+  ArduinoOTA.setPassword(OTA_KENNWORT);
+  ArduinoOTA.begin();
+#endif
+  if (!box[0].adresse.length()) hinweis(t("Wallbox fehlt", "No address"), t("Adresse eintragen unter", "Enter it at"), WiFi.localIP().toString().c_str(), "");
+}
+
+void loop() {
+  web.handleClient();
+#ifdef OTA_KENNWORT
+  ArduinoOTA.handle();
+#endif
+  if (!box[0].adresse.length()) return;
+
+  // je Durchlauf höchstens eine Wallbox, damit die Webseite antwortet
+  static int dran = 0;
+  dran = (dran + 1) % BOXEN;
+  Wallbox &b = box[dran];
+  bool lud = b.werte.laedt(), da = b.werte.erreichbar;
+  uint32_t takt = lud ? 2000 : da || !b.erfolg ? 5000 : 15000;  // eine ausgeschaltete bremst sonst die andere
+  if (b.adresse.length() && (!b.abruf || millis() - b.abruf > takt)) {
+    if (abrufen(b)) b.erfolg = millis();
+    else if (millis() - b.erfolg > 20000) b.werte.erreichbar = false;  // keine alten Werte zeigen
+    b.abruf = millis();
+    if (b.werte.laedt() && !lud && sichtbar(dran, LADEN)) zeige(dran, LADEN);
+    else if (dran == gezeigt) {
+      if (da != b.werte.erreichbar) zeige(dran, ZUSTAND);
+      else if (!sichtbar(dran, aktuell)) weiter();
+      neuZeichnen = true;
+    }
+  }
+
+  time_t n = time(nullptr);
+  if (n > 1700000000) {
+    char u[6];
+    strftime(u, sizeof u, "%H:%M", localtime(&n));
+    if (strcmp(u, zusatz.uhr)) { strcpy(zusatz.uhr, u); neuZeichnen = true; }
+  }
+  if (millis() - seitSeite > (uint32_t)max(sekunden[aktuell], 1) * 1000) weiter();
+  if (neuZeichnen) {
+    neuZeichnen = false;
+    zusatz.name = box[1].adresse.length() ? box[gezeigt].name.c_str() : "";
+    zusatz.letzteSekunden = box[gezeigt].letzteSekunden;
+    zeichnen([](int y) { anzeige.seite(aktuell, box[gezeigt].werte, zusatz, y); });
+  }
+}
