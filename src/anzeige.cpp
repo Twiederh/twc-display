@@ -145,7 +145,7 @@ void Anzeige::seite(Seite n, const Werte &w, const Zusatz &z, int oben) {
 void Anzeige::hinweis(const char *titel, const char *z1, const char *z2, const char *z3, int oben) {
   oy = oben;
   ring(1, BLAU);
-  text(u8g2_font_helvB18_tf, WEISS, 120, 86, titel);
+  text(u8g2_font_helvB14_tf, WEISS, 120, 86, titel);
   text(u8g2_font_helvR14_tf, GRAU, 120, 115, z1);
   text(u8g2_font_helvB14_tf, WEISS, 120, 140, z2);
   text(u8g2_font_helvR14_tf, GRAU, 120, 165, z3);
