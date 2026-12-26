@@ -8,7 +8,8 @@ Firmware for a round ESP8266 display that shows up to two Tesla Wall Connectors 
 
 - Pages per Wall Connector: status with clock, charging power, last charge, temperatures; plus one page for the grid. When charging starts, the display jumps to it.
 - Settings on the device's web page: addresses and names of the Wall Connectors, battery, maximum power, seconds per page, rotation, language.
-- On first start it takes over Wi-Fi and the Wall Connector address from the original firmware. For the second one it enters the next address.
+- On first start it takes over Wi-Fi and the Wall Connector address from the original firmware. For the second one it enters the next address; if you only have one, clear that field on the web page.
+- Without saved Wi-Fi the device opens the network "TWC-Display" for setup (192.168.4.1).
 
 State as JSON (read-only): `http://<device>/zustand`
 
@@ -16,7 +17,17 @@ State as JSON (read-only): `http://<device>/zustand`
 
 ESP8266EX, 4 MB flash, GC9A01 with 240×240 pixels. Read from the original firmware: CS = GPIO15, DC = GPIO0, RST = GPIO2, SCK = GPIO14, MOSI = GPIO13. No switchable backlight or button was found.
 
-## Building and flashing
+## Flashing the ready-made firmware
+
+Download `twc-display.bin` from the [releases](https://github.com/Twiederh/twc-display/releases) and back up the original first (see below):
+
+```
+esptool.py --port /dev/cu.usbserial-… --baud 230400 write_flash 0 twc-display.bin
+```
+
+Only for a device with the hardware above.
+
+## Building it yourself
 
 ```
 platformio run
@@ -29,8 +40,18 @@ Updates over Wi-Fi only work with a password in `src/lokal.h` (not checked in): 
 
 ## Back to the original
 
+Back up the whole flash before flashing for the first time, the original firmware is not part of this repository:
+
 ```
-esptool.py --port /dev/cu.usbserial-… --baud 230400 write_flash 0 sicherung/twc9000-v1.1-original.bin
+esptool.py --port /dev/cu.usbserial-… --baud 230400 read_flash 0 0x400000 original.bin
+esptool.py --port /dev/cu.usbserial-… --baud 230400 write_flash 0 original.bin
 ```
 
-The backup probably contains the Wi-Fi password and is therefore not in Git.
+The first line makes the backup, the second restores it. The backup probably contains your Wi-Fi password, so do not share it.
+
+## Notes
+
+- The device's web page has no password: only use it in your own network.
+- Tesla does not document the Wall Connector's interface, it may change.
+- Private project, not affiliated with Tesla or the maker of TWC9000. Flash at your own risk.
+- Uses [TFT_eSPI](https://github.com/Bodmer/TFT_eSPI), [U8g2_for_TFT_eSPI](https://github.com/Bodmer/U8g2_for_TFT_eSPI), [WiFiManager](https://github.com/tzapu/WiFiManager), [ArduinoJson](https://github.com/bblanchon/ArduinoJson) and the [Arduino core for ESP8266](https://github.com/esp8266/Arduino); licences in [LIZENZEN-DRITTER.txt](LIZENZEN-DRITTER.txt).
