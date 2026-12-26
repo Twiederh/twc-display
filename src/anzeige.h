@@ -27,7 +27,7 @@ struct Werte {
 
 struct Zusatz {
   bool englisch = false;
-  int akku = 78;              // kWh
+  int akku = 78;              // kWh, Auto an der gezeigten Wallbox
   float maxKw = 11;
   const char *name = "";      // welche Wallbox, steht unten in der Lücke des Rings
   uint32_t letzteSekunden = 0; // Dauer der letzten Ladung, 0 = unbekannt
