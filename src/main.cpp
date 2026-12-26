@@ -297,6 +297,7 @@ void setup() {
   schrift.begin(bild);
   hinweis("Wall Connector", "", t("Verbinde mit WLAN", "Connecting to Wi-Fi"), "");
 
+  WiFi.setPhyMode(WIFI_PHY_MODE_11G);  // mit 802.11n gingen hier 30 bis 50 % der Pakete verloren, so keine
   // WLAN-Zugang liegt im Speicher des ESP8266 und gilt nach dem Wechsel der Firmware weiter
   WiFi.hostname(NETZNAME);
   WiFiManager m;
@@ -306,6 +307,7 @@ void setup() {
   });
   if (!m.autoConnect(NETZNAME)) ESP.restart();  // Router noch nicht da: neu versuchen
 
+  WiFi.setSleepMode(WIFI_NONE_SLEEP);  // hängt am Netzteil, Stromsparen kostet nur Antwortzeit
   configTime("CET-1CEST,M3.5.0,M10.5.0/3", "pool.ntp.org");
   web.on("/", HTTP_GET, startseite);
   web.on("/speichern", HTTP_POST, speichern);
