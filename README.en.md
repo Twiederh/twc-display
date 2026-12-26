@@ -4,7 +4,7 @@ Firmware for a round ESP8266 display that shows up to two Tesla Wall Connectors 
 
 ![Pages](vorschau/seiten-en.png)
 
-**Status:** running on the device since 26 December 2026; charging a vehicle is still untested.
+**Status:** running on the device since 26 December 2026; charging a vehicle has been tested as well.
 
 - Pages per Wall Connector: status with clock, charging power, last charge, temperatures; plus one page for the grid. When charging starts, the display jumps to it.
 - Settings on the device's web page: addresses and names of the Wall Connectors, battery, maximum power, seconds per page, rotation, language.
